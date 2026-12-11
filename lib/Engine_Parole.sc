@@ -11,7 +11,14 @@
 // was being written then. The script finds the last phrase in them, its
 // syllables, their pitches, and asks for the phrase to be copied out of
 // the ring into one of two phrase buffers (take). Nothing is written to
-// disk unless the script asks (keep).
+// disk unless the script asks (keep). The pitch tracker hears the
+// microphone lifted until the room is just under its threshold (see the
+// ear): a phone's microphone has no gain control of its own.
+//
+// THE PHRASE. A phrase taken from the microphone is brought, in its
+// buffer, to -8 dBFS at its peak (by 40 dB at most, never down): near the
+// demo voice's level (its tanh stops at -6 dBFS). The script's own level
+// measure (meas) then reads the raised phrase.
 //
 // THE VOICE is played from its buffer as it was said: never retuned,
 // never stretched (PlayBuf at the buffer's own rate).
@@ -32,7 +39,8 @@
 //
 //   take(slot, pos, dur)      copy dur s of the ring from pos (s, ring
 //                             time) into phrase buffer slot (0, 1)
-//                             (/parole/took when it is there)
+//                             (/parole/took when it is there, raised if it
+//                             came from the microphone)
 //   meas(slot, dur)           how loud it is (/parole/level)
 //   voice(slot, start, dur, gain)    play the phrase from start (s)
 //   note(inst, freq, vel, dur)       0 vibraphone 1 strings 2 piano 3 reed
@@ -54,13 +62,18 @@
 //
 //   to the script (OSC, port 10111):
 //   /parole/f t ring_pos [band hiss pitch has] x 10   (oldest frame first)
-//   /parole/took slot seconds
+//   /parole/took slot seconds raise   (seconds -1: recalled from a file;
+//                             raise: the gain a take from the microphone
+//                             was brought up by, 1 otherwise)
 //   /parole/level slot peak rms
 
 Engine_Parole : CroneEngine {
 	classvar <ringSecs = 12, <phraseSecs = 7;
+	// the peak a phrase from the microphone is brought to, and by how much
+	// at most
+	classvar <takeLevel = 0.4, <maxLift = 100;
 	var ring, phr, ringFrames, phraseFrames, sr, demoBus, vBus, bBus, vSend, bSend,
-		grpS, grpN, ear, master, speaker, bassNode, bassUntil = 0, lua, osc, amps, sends;
+		grpS, grpN, ear, master, speaker, bassNode, bassUntil = 0, lua, osc, amps, sends, micOn = false;
 
 	*new { arg context, doneCallback;
 		^super.new(context, doneCallback);
@@ -85,7 +98,8 @@ Engine_Parole : CroneEngine {
 			// ------------------------------------------------------------ the ear
 			SynthDef(\parole_ear, {
 				var mic = SoundIn.ar(0) * \micgain.kr(1).lag(0.1) * \mic.kr(0).lag(0.05);
-				var in = mic + In.ar(\demo.ir(0));
+				var demo = In.ar(\demo.ir(0));
+				var in = mic + demo;
 				var rb = \ring.ir(0);
 				var ph = Phasor.ar(0, 1, 0, BufFrames.ir(rb));
 				var band = LPF.ar(LPF.ar(HPF.ar(HPF.ar(in, 300), 300), 2500), 2500);
@@ -93,7 +107,22 @@ Engine_Parole : CroneEngine {
 				// the power, smoothed (two 30 Hz poles), as an amplitude
 				var e = A2K.kr(LPF.ar(LPF.ar(band.squared, 30), 30).max(0).sqrt);
 				var h = A2K.kr(LPF.ar(LPF.ar(hiss.squared, 30), 30).max(0).sqrt);
-				var pitch = Pitch.kr(LPF.ar(in, 1000), 150, 65, 500, 100, 16, 3, 0.002, 0.5, 2);
+				// THE PITCH OF A QUIET MICROPHONE. The tracker looks for a pitch
+				// only where the sound passes its threshold (0.002, -54 dBFS),
+				// set for the demo voice; a phone's microphone, with no gain
+				// control of its own, hears a voice under it. So the tracker
+				// hears the microphone lifted until the room is 6 dB under that
+				// threshold (by 30 dB at most, never down): silent in the room,
+				// it follows a voice that stands out of it, as it did with a
+				// loud microphone. The room is the low of the level, followed
+				// in dB: it falls 30 dB a second but rises only 4, so a phrase
+				// does not carry it far. Only the tracker hears the lift: the
+				// ring and the levels are as heard, and the demo voice is not
+				// lifted.
+				var low = LPF.ar(mic, 1000);
+				var room = Slew.kr(A2K.kr(Amplitude.ar(low, 0.002, 0.08)).max((-90).dbamp).ampdb, 4, 30);
+				var lift = (-60 - room).dbamp.clip(1, 31.6);
+				var pitch = Pitch.kr((low * lift) + LPF.ar(demo, 1000), 150, 65, 500, 100, 16, 3, 0.002, 0.5, 2);
 				var now = Sweep.kr(0, 1);
 				var tick = Impulse.kr(10);
 				var frames = Array.fill(10, { arg k;
@@ -113,6 +142,18 @@ Engine_Parole : CroneEngine {
 				var ms = Integrator.ar(sig.squared * (SampleDur.ir / len), 1);
 				SendReply.kr(TDelay.kr(Impulse.kr(0), len), '/parole/level', [\slot.ir(0), A2K.kr(pk), A2K.kr(ms).max(0).sqrt]);
 				Line.kr(0, 0, len + 0.05, doneAction: 2);
+			}),
+
+			// the true peak of a phrase before it is raised: every sample,
+			// read 64 at a time (a phrase of 7 s in 0.11 s)
+			SynthDef(\parole_peak, {
+				var b = \buf.ir(0), steps = (\n.ir(64).max(64) / 64).ceil;
+				var dur = steps / SampleRate.ir;
+				var k = Line.ar(0, steps, dur).floor * 64;
+				var m = Array.fill(64, { arg j; BufRd.ar(1, b, k + j, 0, 1).abs }).reduce(\max);
+				var done = TDelay.kr(Impulse.kr(0), dur + 0.005);
+				SendReply.kr(done, '/parole/peak', [\id.ir(0), A2K.kr(Peak.ar(m))]);
+				FreeSelf.kr(TDelay.kr(done, 0.01));
 			}),
 
 			// ------------------------------------------------------- the voice
@@ -414,11 +455,13 @@ Engine_Parole : CroneEngine {
 		];
 
 		// a phrase out of the ring: the copy is done by the server in its own
-		// time; the script hears /parole/took once it is
+		// time; the script hears /parole/took once it is. A phrase from the
+		// microphone is raised first (never the demo voice's), and the
+		// script told by how much: its level measure (meas) comes after.
 		this.addCommand("take", "iff", { arg msg;
 			var slot = msg[1].asInteger.clip(0, 1), pos = msg[2], dur = msg[3].clip(0.05, phraseSecs);
 			Routine.run({
-				var n = (dur * sr).asInteger.min(phraseFrames), a = (pos * sr).asInteger.wrap(0, ringFrames), first;
+				var n = (dur * sr).asInteger.min(phraseFrames), a = (pos * sr).asInteger.wrap(0, ringFrames), first, g = 1;
 				phr[slot].fill(0, phraseFrames, 0);
 				if (a + n <= ringFrames) {
 					ring.copyData(phr[slot], 0, a, n);
@@ -428,7 +471,8 @@ Engine_Parole : CroneEngine {
 					ring.copyData(phr[slot], first, 0, n - first);
 				};
 				context.server.sync;
-				lua.sendMsg('/parole/took', slot, n / sr);
+				if (micOn) { g = this.raise(phr[slot], n) };
+				lua.sendMsg('/parole/took', slot, n / sr, g);
 			}, clock: SystemClock);
 		});
 
@@ -500,7 +544,7 @@ Engine_Parole : CroneEngine {
 		this.addCommand("mix", "ff", { arg msg; master.set(\voice, msg[1].clip(0, 4), \band, msg[2].clip(0, 4)) });
 		this.addCommand("hush", "", { grpN.set(\fade, 0) });
 
-		this.addCommand("mic", "i", { arg msg; ear.set(\mic, msg[1].clip(0, 1)) });
+		this.addCommand("mic", "i", { arg msg; micOn = msg[1] > 0; ear.set(\mic, msg[1].clip(0, 1)) });
 		this.addCommand("micgain", "f", { arg msg; ear.set(\micgain, msg[1].clip(0, 16)) });
 
 		this.addCommand("keep", "isf", { arg msg;
@@ -514,7 +558,8 @@ Engine_Parole : CroneEngine {
 				phr[slot].fill(0, phraseFrames, 0);
 				phr[slot].read(path, 0, phraseFrames, 0);
 				context.server.sync;
-				lua.sendMsg('/parole/took', slot, -1);
+				// (a kept phrase was raised when it was taken)
+				lua.sendMsg('/parole/took', slot, -1, 1);
 			}, clock: SystemClock);
 		});
 
@@ -524,6 +569,22 @@ Engine_Parole : CroneEngine {
 		});
 		this.addCommand("space", "f", { arg msg; master.set(\space, msg[1].clip(0, 1)) });
 		this.addCommand("level", "f", { arg msg; master.set(\level, msg[1].clip(0, 2)) });
+	}
+
+	// a phrase from the microphone, up to takeLevel: its peak measured on the
+	// server, then the whole buffer scaled there (b_gen normalize; past the
+	// phrase the buffer is silence). Called from a Routine; answers the gain.
+	raise { arg buf, n;
+		var id = UniqueID.next, peak, t0 = Main.elapsedTime, f, g = 1;
+		f = OSCFunc({ arg msg; if (msg[3].asInteger == id) { peak = msg[4] } }, '/parole/peak');
+		Synth.tail(grpN, \parole_peak, [\buf, buf, \n, n, \id, id]);
+		while { peak.isNil and: { Main.elapsedTime - t0 < 1.5 } } { 0.01.wait };
+		f.free;
+		if (peak.notNil and: { peak > 1e-6 }) {
+			g = (takeLevel / peak).clip(1, maxLift);
+			if (g > 1.06) { buf.normalize(peak * g); context.server.sync } { g = 1 };
+		};
+		^g
 	}
 
 	free {

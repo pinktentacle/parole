@@ -9,6 +9,12 @@
 -- onset is where its level comes within 6 dB of its peak (near the
 -- vowel's onset, where a syllable is heard to begin); its pitch, the
 -- median of the pitch tracker over its nucleus.
+--
+-- A microphone always has a room under it: its gates stand on that room's
+-- floor, however quiet (a phone's microphone has no gain control of its
+-- own), and the phrase taken is the last stretch with a voice in it, a
+-- door or a breath after it passed over. The demo voice, with nothing
+-- under it, keeps the fixed gates it was tuned with.
 
 local E = {}
 
@@ -18,6 +24,18 @@ E.GAP = 0.4         -- a silence this long ends a phrase
 E.MAX = 6           -- the longest phrase taken (s)
 E.PRE, E.POST = 0.12, 0.18   -- taken before and after it (a first "s", a last breath)
 E.LAG = 0.015       -- the levels lag the sound (the smoothing's group delay)
+E.VOICED = 5        -- frames with a pitch a stretch from a microphone needs to be a phrase
+
+-- the fixed levels (dB) under which nothing counts, whatever the floor:
+-- the voice band's gate, the hiss's, and what the loudest moment must
+-- reach. The demo voice's are the ones it was tuned with (between its
+-- words, digital silence: no floor to stand on). A microphone's gates
+-- stand on its room's floor; these, 24 dB lower, only bound them when the
+-- room is very quiet (or a noise suppressor has emptied it).
+E.FIXED = {
+  demo = { gate = -62, hiss = -58, quiet = -55 },
+  mic = { gate = -86, hiss = -82, quiet = -79 },
+}
 
 function E.new()
   return { t = {}, e = {}, h = {}, f = {}, c = {}, n = 0, w = 0 }
@@ -67,8 +85,8 @@ local function pct(list, p)
 end
 
 -- the levels in dB (the band smoothed over 50 ms), the noise's floor and
--- the gates a voice must pass
-function E.levels(w)
+-- the gates a voice must pass (mic: heard from a microphone)
+function E.levels(w, mic)
   local n = #w.e
   local L, H = {}, {}
   for j = 1, n do
@@ -84,10 +102,11 @@ function E.levels(w)
     L[j] = 10 * math.log(a / s + 1e-12, 10)
     H[j] = db(w.h[j])
   end
+  local fx = mic and E.FIXED.mic or E.FIXED.demo
   local floor, top = pct(L, 0.1), pct(L, 0.97)
-  local gate = math.max(floor + 9, top - 30, -62)
-  local hgate = math.max(pct(H, 0.1) + 12, -58)
-  return L, H, { floor = floor, top = top, gate = gate, hgate = hgate }
+  local gate = math.max(floor + 9, top - 30, fx.gate)
+  local hgate = math.max(pct(H, 0.1) + 12, fx.hiss)
+  return L, H, { floor = floor, top = top, gate = gate, hgate = hgate, quiet = fx.quiet }
 end
 
 -- where a voice is: the band (or the hiss) over its gate; the closures of
@@ -125,23 +144,44 @@ function E.activity(L, H, g, from)
   return act
 end
 
--- the last phrase: { s, e } (frame indices), or nil and why
+-- how many frames of s..e have a pitch, at a voice's level
+local function voiced_frames(w, act, s, e)
+  local c = 0
+  for j = s, e do
+    local f = w.f[j] or 0
+    if act[j] and (w.c[j] or 0) >= 0.5 and f > 55 and f < 700 then c = c + 1 end
+  end
+  return c
+end
+
+-- the last phrase: { s, e } (frame indices), or nil and why. With
+-- opts.voiced (the frames: from a microphone), a stretch without
+-- E.VOICED frames with a pitch in it (a door, a breath, a car going by)
+-- is passed over for the one before it.
 function E.find(L, act, opts)
   opts = opts or {}
   local n = #L
   local gapf = math.floor((opts.gap or E.GAP) / E.DT + 0.5)
   local j = n
-  while j >= 1 and not act[j] do j = j - 1 end
-  if j < 1 then return nil, "nothing heard" end
-  local e = j
-  local s, quiet, k = e, 0, e
-  while k >= 1 do
-    if act[k] then s = k; quiet = 0
-    else
-      quiet = quiet + 1
-      if quiet >= gapf then break end
+  local s, e
+  local passed = false
+  while true do
+    while j >= 1 and not act[j] do j = j - 1 end
+    if j < 1 then return nil, passed and "no voice heard" or "nothing heard" end
+    e = j
+    s = e
+    local quiet, k = 0, e
+    while k >= 1 do
+      if act[k] then s = k; quiet = 0
+      else
+        quiet = quiet + 1
+        if quiet >= gapf then break end
+      end
+      k = k - 1
     end
-    k = k - 1
+    if not opts.voiced or voiced_frames(opts.voiced, act, s, e) >= E.VOICED then break end
+    passed = true
+    j = s - 1
   end
   local maxf = math.floor((opts.max or E.MAX) / E.DT)
   if e - s + 1 > maxf then
@@ -307,16 +347,17 @@ function E.syllables(w, L, g, s, e)
 end
 
 -- the whole of it: the frames of the last 10 s (a window from E.window),
--- `from` the first frame that may belong to the phrase.
+-- `from` the first frame that may belong to the phrase, `mic` whether
+-- they come from a microphone.
 -- Gives the phrase: its start in the window (s), its length, its
 -- syllables (times from its start), its outline for the screen
-function E.analyse(w, from)
+function E.analyse(w, from, mic)
   if #w.e < 30 then return nil, "nothing heard yet" end
-  local L, H, g = E.levels(w)
+  local L, H, g = E.levels(w, mic)
   if g.top - g.floor < 10 then return nil, "nothing heard yet" end
-  if g.top < -55 then return nil, "too quiet: say it louder" end
+  if g.top < g.quiet then return nil, "too quiet: say it louder" end
   local act = E.activity(L, H, g, from)
-  local ph, why = E.find(L, act)
+  local ph, why = E.find(L, act, { voiced = mic and w or nil })
   if not ph then return nil, why end
   local syl, med = E.syllables(w, L, g, ph.s, ph.e)
   if #syl == 0 then return nil, "no syllable heard" end

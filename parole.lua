@@ -66,12 +66,13 @@ local ear = Ear.new()
 local sync = { buf = {}, i = 0, off = nil }
 local last_srv, last_ph = nil, nil
 local mic_level = 0
+local heard_gate = nil    -- (dB) the gate a voice passes, as the ear last set it
 local listen_from = nil   -- (server time) what came before is not the next phrase
 local trace, cand = {}, nil
 for c = 1, 120 do trace[c] = { e = 0 } end
 local quiet_since = nil
 
-local phrase = nil        -- the phrase that plays: { slot, a, m, A, by, vis, gain }
+local phrase = nil        -- the phrase that plays: { slot, a, m, A, by, vis, gain, raise }
 local pending = nil       -- a phrase being taken
 local cur_slot = 1        -- the phrase buffer in use (the next take goes in the other)
 
@@ -201,6 +202,8 @@ end
 -- ------------------------------------------------------------------------
 -- the ear
 
+local function demo_on() return params:get("listen") == 2 end
+
 local function ring_pos(ts)
   return ((last_ph or 0) - ((last_srv or 0) - ts)) % RING
 end
@@ -232,11 +235,13 @@ local function update_trace()
   local w = Ear.window(ear, t0, t1)
   local n = #w.e
   if n < 10 then return end
-  local L, Hh, gt = Ear.levels(w)
+  local mic = not demo_on()
+  local L, Hh, gt = Ear.levels(w, mic)
+  heard_gate = gt.gate
   local from = listen_from and math.max(1, math.floor((listen_from - t0) / Ear.DT) + 1) or 1
   local ph = nil
-  if gt.top > -55 and gt.top - gt.floor >= 10 then
-    ph = Ear.find(L, Ear.activity(L, Hh, gt, from))
+  if gt.top > gt.quiet and gt.top - gt.floor >= 10 then
+    ph = Ear.find(L, Ear.activity(L, Hh, gt, from), { voiced = mic and w or nil })
   end
   local j0 = n - 600 + 1
   local span = math.max(gt.top - gt.gate + 6, 6)
@@ -264,12 +269,16 @@ end
 -- ------------------------------------------------------------------------
 -- the phrase: taken, measured, analysed, arranged
 
+-- the voice's gain: from the phrase's level as measured in its buffer
+-- (already raised if it came from the microphone); until that is back,
+-- from the band's level as the ear heard it, times what the engine raised
+-- the phrase by (p.raise)
 local function phrase_gain(p)
   if p.level then
     local pk, rms = p.level[1], p.level[2]
     return util.clamp(math.min(VOICE_RMS / math.max(rms, 1e-5), 1.1 / math.max(pk, 1e-4)), 0.2, 40)
   end
-  local band = 10 ^ ((p.a.top or -30) / 20)
+  local band = 10 ^ ((p.a.top or -30) / 20) * (p.raise or 1)
   return util.clamp(VOICE_RMS / math.max(band * 0.8, 1e-5), 0.2, 40)
 end
 
@@ -410,7 +419,7 @@ local function take_phrase()
       local w = Ear.window(ear, t0, t1)
       clock.sleep(0.001)
       local from = listen_from and math.max(1, math.floor((listen_from - t0) / Ear.DT) + 1) or 1
-      a, why = Ear.analyse(w, from)
+      a, why = Ear.analyse(w, from, not demo_on())
       if pending ~= p then return end
       if not a or a.ended or waited >= 3 then break end
       p.wait = true
@@ -440,6 +449,9 @@ end
 local function on_took(a)
   local slot = math.floor(a[1] or -1)
   if pending and pending.slot == slot then
+    -- a take: what the engine raised it by (a phrase from the microphone);
+    -- a recalled one (-1) keeps the raise it was kept with
+    if (a[2] or 0) >= 0 then pending.raise = a[3] or 1 end
     pending.took = true
     engine.meas(slot, pending.a.dur)
     maybe_ready()
@@ -468,8 +480,6 @@ end
 
 -- ------------------------------------------------------------------------
 -- the demo voice
-
-local function demo_on() return params:get("listen") == 2 end
 
 local function update_mic()
   engine.mic(demo_on() and 0 or 1)
@@ -602,7 +612,7 @@ local function save_phrase(n)
   util.make_dir(DATA)
   local a, m = phrase.a, phrase.m
   local keep = {
-    version = 1, gain = phrase.gain,
+    version = 1, gain = phrase.gain, raise = phrase.raise or 1,
     a = { t0 = a.t0, dur = a.dur, voiced_end = a.voiced_end, syl = a.syl, median = a.median, outline = a.outline,
       top = a.top, gate = a.gate },
     m = m,
@@ -630,7 +640,8 @@ local function load_phrase(n)
   end
   if not util.file_exists(DATA .. "phrase" .. n .. ".wav") then say("phrase " .. n .. ": no sound", 1.5); return end
   stop(true)
-  local p = { t = util.time(), slot = 1 - cur_slot, a = k.a, m = k.m, gain = tonumber(k.gain) or 1 }
+  local p = { t = util.time(), slot = 1 - cur_slot, a = k.a, m = k.m, gain = tonumber(k.gain) or 1,
+    raise = tonumber(k.raise) or 1 }
   p.a.outline = p.a.outline or { e = {}, f = {} }
   pending = p
   mode = "taking"
@@ -641,8 +652,17 @@ end
 -- ------------------------------------------------------------------------
 -- the screen
 
+-- the microphone's level now, over the gate a voice passes (dB): the gate
+-- stands on the room's floor, so a quiet microphone shows a voice as a
+-- loud one does
+local function mic_over()
+  if not heard_gate then return -120 end
+  return 20 * math.log(mic_level + 1e-9, 10) - heard_gate
+end
+
 local function listen_view(now)
-  local d = { cols = trace, cand = cand, level = util.clamp(mic_level * 8, 0, 1), demo = demo_on(),
+  -- (the dot by the title: from 6 dB under the gate to 30 dB over it)
+  local d = { cols = trace, cand = cand, level = util.clamp((mic_over() + 6) / 36, 0, 1), demo = demo_on(),
     taking = mode == "taking", speaking = mode == "speaking", back = phrase ~= nil and mode == "listen" }
   if demo_on() then
     local i = params:get("demo")
@@ -1012,7 +1032,7 @@ function init()
         end
         -- silence for a while: the hint says where the demo is
         if mode == "listen" and not demo_on() then
-          if mic_level > 0.004 or cand then quiet_since = nil
+          if mic_over() > 0 or cand then quiet_since = nil
           elseif not quiet_since then quiet_since = now end
         else
           quiet_since = nil

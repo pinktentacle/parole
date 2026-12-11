@@ -83,11 +83,16 @@ into a ring of twelve seconds, in memory only. Every 10 ms the engine
 measures the level between 300 and 2500 Hz (where the vowels are), the
 hiss above 3 kHz (an *s*), the pitch and how sure the pitch tracker is;
 it sends them ten at a time. The script keeps the last twelve seconds of
-these and does all the listening in Lua.
+these and does all the listening in Lua. A quiet microphone (a phone's
+has no gain control of its own) is heard as a loud one: the pitch
+tracker hears it lifted until the room is just under its threshold, by
+30 dB at most, and a phrase taken from it is brought to -8 dBFS at its
+peak (by 40 dB at most, never lowered), near the demo voice's level.
 
 **The phrase.** Activity is where the level stands above a gate (set from
 the noise floor and the loudest moment heard); short gaps are filled,
-short blips ignored. K3 takes the last stretch of activity that ends in
+short blips ignored. K3 takes the last stretch of activity with a voice
+in it (a pitch: a door or a breath after it is passed over) that ends in
 0.4 s of silence (cut at the quietest moment if longer than six
 seconds), with a little before and after it, and the engine copies it
 out of the ring.
@@ -111,26 +116,26 @@ pickup, up to half a bar).
 
 **Melody.** The tuning follows the voice: its syllables' pitches sit
 somewhere between the semitones, and the whole scale is shifted to meet
-them (up to half a semitone), or A 440 if you prefer. The key is found by
-matching the syllables' pitches, weighted by stress and length, against
-the major and minor key profiles of Krumhansl and Kessler (a little
-more for the key whose tonic is the last syllable). Each syllable is snapped to the nearest
-note of the scale, after the contour is scaled by *melody range*. The
-notes play *as said*, at the syllables' onsets (each instrument a little
-ahead by its own attack), or *on the grid*.
+them (up to half a semitone), or A 440 if you prefer. The key is found
+by matching the syllables' pitches, weighted by stress and length,
+against the major and minor key profiles of Krumhansl and Kessler (a
+little more for the key whose tonic is the last syllable). Each syllable
+is snapped to the nearest note of the scale, after the contour is scaled
+by *melody range*. The notes play *as said*, at the syllables' onsets
+(each instrument a little ahead by its own attack), or *on the grid*.
 
 **Chords.** One chord a bar (two when the loop is one bar), chosen among
 the key's chords (sevenths or triads) by a search over the whole loop:
-each chord scores for the melody notes it holds (more for long, stressed,
-on-the-beat ones), for common progressions, and for how it leads back to
-the start; the last chord leans to the tonic for a statement, to the
-dominant for a question. Voicings move as little as possible from chord to chord, under
-the melody.
+each chord scores for the melody notes it holds (more for long,
+stressed, on-the-beat ones), for common progressions, and for how it
+leads back to the start; the last chord leans to the tonic for a
+statement, to the dominant for a question. Voicings move as little as
+possible from chord to chord, under the melody.
 
 **Rhythm.** *With the words*: a kick on the bar's one and on the
 strongest syllables, a shaker on every syllable, a rim on the stressed
-ones. *Backbeat*: kick on one and three, snare on two and four, hats that lean on the
-syllables.
+ones. *Backbeat*: kick on one and three, snare on two and four, hats
+that lean on the syllables.
 
 **The demo voice.** A formant synthesizer in the engine, after Klatt: a
 glottal source through three vowel resonances, noise for the consonants,
@@ -173,7 +178,11 @@ errors; *are you coming to dinner?* is heard as a question, the
 statements and *where did you put my keys?* as statements (the French
 questions of that voice hardly rise, and are heard as statements).
 The demo voice's six phrases: 6, 7, 9, 6, 4 and 7 syllables heard for
-7, 7, 9, 6, 4 and 8 said; its two questions heard as questions. Level: RMS 0.07 for the voice alone, 0.10 to 0.12 with the
+7, 7, 9, 6, 4 and 8 said; its two questions heard as questions. A
+synthetic voice at -45 dBFS in a -65 dBFS room: 4 syllables (4 without
+the lift), the phrase raised 28 dB; at -55 dBFS 4 (3 without), raised
+38 dB; at -20 dBFS in a -45 dBFS room 4, as without; the room alone,
+nothing heard. Level: RMS 0.07 for the voice alone, 0.10 to 0.12 with the
 band, peaks under 0.85. The engine at 3 % CPU on average, 4.4 % at its
 peak.
 
