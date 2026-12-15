@@ -28,6 +28,7 @@
 --   along on rows 1-7; row 8:
 --   stages, new phrase,
 --   instruments, chords, stop
+--   (64 and 256: see README)
 
 engine.name = "Parole"
 
@@ -48,6 +49,11 @@ local function skip_splash()
 end
 
 local g = grid.connect()
+-- the grid's keys across and down: 8 x 8, 16 x 8 or 16 x 16
+local function grid_size()
+  local c, r = g.cols or 0, g.rows or 0
+  return c > 0 and math.min(c, 16) or 16, r > 0 and math.min(r, 16) or 8
+end
 local m_out
 
 local DATA = _path.data .. "parole/"
@@ -743,25 +749,48 @@ local function grid_rows_center()
   return 35   -- C5's neighbourhood in C
 end
 
+-- by the number of keys: the melody's rows and its middle one, where the
+-- layers, a phrase, the instruments, the chords' sounds and stop are. On 64
+-- keys, half a bar at a time.
+local LAYOUT = {
+  [64] = { high = 6, mid = 3, stage = { 1, 8 }, take = { 6, 8 }, stop = { 8, 8 },
+    inst = { 1, 7 }, chords = { 6, 7 } },
+  [128] = { high = 7, mid = 4, stage = { 1, 8 }, take = { 6, 8 }, inst = { 9, 8 },
+    chords = { 13, 8 }, stop = { 16, 8 } },
+  [256] = { high = 15, mid = 8, stage = { 1, 16 }, take = { 6, 16 }, inst = { 9, 16 },
+    chords = { 13, 16 }, stop = { 16, 16 } },
+}
+
+local function grid_layout()
+  local cols, rows = grid_size()
+  return LAYOUT[cols < 16 and 64 or (rows > 8 and 256 or 128)]
+end
+
 local function grid_redraw()
   if not g then return end
   g:all(0)
   local now = util.time()
+  local cols, rows = grid_size()
+  local L = grid_layout()
+  local function led(k, dx, l) g:led(L[k][1] + dx, L[k][2], l) end
   if splashing() then
     local t = now - splash_t0
-    -- the wave passing, then notes falling into place
+    -- the wave passing, then notes falling into place; drawn on sixteen by
+    -- eight, whatever the grid's size
+    local h8 = rows // 8
     local hx = (t - 0.05) / 1.0 * 16
-    for x = 1, 16 do
-      if t < 1.5 and x <= hx then
-        local h = math.floor(3 + 3 * math.abs(math.sin(x * 1.3)) + 0.5)
-        for y = 8 - h + 1, 8 do g:led(x, y, math.max(1, math.floor(8 * util.clamp(1 - (t - 1.05) / 0.45, 0, 1) + 0.5))) end
+    for x = 1, cols do
+      local gx = (x - 0.5) * 16 / cols + 0.5
+      if t < 1.5 and gx <= hx then
+        local h = math.floor((3 + 3 * math.abs(math.sin(gx * 1.3))) * h8 + 0.5)
+        for y = rows - h + 1, rows do g:led(x, y, math.max(1, math.floor(8 * util.clamp(1 - (t - 1.05) / 0.45, 0, 1) + 0.5))) end
       end
     end
     if t > 1.3 then
       for i = 1, 6 do
-        local x = 1 + math.floor((i - 1) * 2.8 + 0.5)
+        local x = 1 + math.floor((i - 1) * 2.8 * cols / 16 + 0.5)
         local y = ({ 3, 2, 4, 1, 3, 5 })[i]
-        g:led(x, y, (t > 1.85 + (i - 1) * 0.15) and 15 or 6)
+        for k = 1, h8 do g:led(x, (y - 1) * h8 + k, (t > 1.85 + (i - 1) * 0.15) and 15 or 6) end
       end
     end
     g:refresh()
@@ -771,33 +800,34 @@ local function grid_redraw()
     local m = phrase.m
     local tau = T_loop0 and ((now - T_loop0) % m.L) or 0
     local cs = math.floor(tau / m.d)
-    local bar = cs // 16
+    local part = cs // cols
     local c = grid_rows_center()
-    g:led(cs % 16 + 1, 8, 2)
+    g:led(cs % cols + 1, rows, 2)
     for i, nt in ipairs(phrase.A.notes) do
       local p = m.pos[i]
-      if p // 16 == bar then
-        local y = util.clamp(4 - (nt.step - c), 1, 7)
+      if p // cols == part then
+        local y = util.clamp(L.mid - (nt.step - c), 1, L.high)
         local s = phrase.vis.syl[i]
         local age = (stage >= 2) and (s.nlit and now - s.nlit or 9) or (s.lit and now - s.lit or 9)
-        g:led(p % 16 + 1, y, (age < 0.2) and 15 or ((stage >= 2) and 8 or 4))
+        g:led(p % cols + 1, y, (age < 0.2) and 15 or ((stage >= 2) and 8 or 4))
       end
     end
-    for s = 1, 4 do g:led(s, 8, (s == stage) and 15 or ((s < stage) and 6 or 2)) end
-    g:led(6, 8, 4)
-    for i = 1, 4 do g:led(8 + i, 8, (i == params:get("inst")) and 12 or 3) end
-    for i = 1, 3 do g:led(12 + i, 8, (i == params:get("chords")) and 12 or 3) end
-    g:led(16, 8, 10)
+    for s = 1, 4 do led("stage", s - 1, (s == stage) and 15 or ((s < stage) and 6 or 2)) end
+    led("take", 0, 4)
+    for i = 1, 4 do led("inst", i - 1, (i == params:get("inst")) and 12 or 3) end
+    for i = 1, 3 do led("chords", i - 1, (i == params:get("chords")) and 12 or 3) end
+    led("stop", 0, 10)
   else
     -- the voice as heard, scrolling
-    for x = 1, 16 do
+    local w = 112 // cols
+    for x = 1, cols do
       local e = 0
-      for c = (x - 1) * 7 + 1, math.min(120, x * 7 + 8) do e = math.max(e, trace[c] and trace[c].e or 0) end
-      local inside = cand and (x * 7.5 >= cand[1] and (x - 1) * 7.5 <= cand[2])
-      local h = math.floor(e * 7 + 0.5)
-      for y = 8 - h, 7 do if y >= 1 then g:led(x, y, inside and 12 or 5) end end
+      for c = (x - 1) * w + 1, math.min(120, x * w + 8) do e = math.max(e, trace[c] and trace[c].e or 0) end
+      local inside = cand and (x * 120 / cols >= cand[1] and (x - 1) * 120 / cols <= cand[2])
+      local h = math.floor(e * L.high + 0.5)
+      for y = L.high + 1 - h, L.high do if y >= 1 then g:led(x, y, inside and 12 or 5) end end
     end
-    g:led(6, 8, (mode == "listen") and 10 or 4)
+    led("take", 0, (mode == "listen") and 10 or 4)
   end
   g:refresh()
 end
@@ -805,27 +835,35 @@ end
 local function grid_key(x, y, z)
   if z == 1 and skip_splash() then return end
   if z ~= 1 then return end
-  if y <= 7 then
-    -- play along: the scale's notes, the melody's middle on row 4
-    local step = grid_rows_center() + (4 - y) + 7 * ((x > 8) and 1 or 0)
+  local L = grid_layout()
+  if y <= L.high then
+    -- play along: the scale's notes, the melody's middle on its row
+    local step = grid_rows_center() + (L.mid - y) + 7 * ((x > grid_size() // 2) and 1 or 0)
     local n = step_note(step)
     play_note(n, 0.75, 0.5)
     return
   end
-  if x <= 4 then
-    if mode == "play" then want = x end
-  elseif x == 6 then
+  -- the nth key of a group of n
+  local function nth(k, n)
+    local i = x - L[k][1] + 1
+    if y == L[k][2] and i >= 1 and i <= (n or 1) then return i end
+  end
+  if nth("stage", 4) then
+    if mode == "play" then want = nth("stage", 4) end
+  elseif nth("take") then
     if mode == "play" then listen_again()
     elseif mode == "listen" then
       if demo_on() then speak(params:get("demo")) else take_phrase() end
     end
-  elseif x >= 9 and x <= 12 then
-    params:set("inst", x - 8)
-    say(H.INST[x - 8].name, 0.8)
-  elseif x >= 13 and x <= 15 then
-    params:set("chords", x - 12)
-    say("chords: " .. H.CHORDS[x - 12], 0.8)
-  elseif x == 16 then
+  elseif nth("inst", 4) then
+    local i = nth("inst", 4)
+    params:set("inst", i)
+    say(H.INST[i].name, 0.8)
+  elseif nth("chords", 3) then
+    local i = nth("chords", 3)
+    params:set("chords", i)
+    say("chords: " .. H.CHORDS[i], 0.8)
+  elseif nth("stop") then
     if mode == "play" then listen_again() elseif phrase and mode == "listen" then start_phrase(phrase) end
   end
 end

@@ -66,7 +66,11 @@ K1 + E2 the chords' sound (pad, e-piano, harmonium), K1 + E3 the drums
 at its height in the scale (it lights as it is said, then as its note
 plays). Rows 1-7 play the scale on the instrument: play along. Row 8: 1-4
 the layers, 6 take a phrase (listening) or a new one (playing), 9-12 the
-instruments, 13-15 the chords' sounds, 16 stop / start again.
+instruments, 13-15 the chords' sounds, 16 stop / start again. On a grid of
+64, half a bar at a time on rows 1-6; row 7: 1-4 the instruments, 6-8 the
+chords' sounds; row 8: 1-4 the layers, 6 a phrase, 8 stop / start again. On
+a grid of 256 the melody has fifteen rows, two octaves, and the last row is
+the same.
 
 **Say it like you mean it.** A phrase of four to twelve syllables, said
 naturally, with its ups and downs, works best: a question, an
