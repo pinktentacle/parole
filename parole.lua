@@ -1066,7 +1066,7 @@ function init()
         if pending and now - pending.t > 4 then
           pending = nil
           if mode == "taking" then mode = "listen" end
-          say("the phrase did not come: K3 again", 2)
+          say("it did not come: K3 again", 2)
         end
         -- silence for a while: the hint says where the demo is
         if mode == "listen" and not demo_on() then
