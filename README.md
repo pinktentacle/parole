@@ -1,5 +1,7 @@
 # parole
 
+![the opening: a spoken wave, its syllables drop onto a staff and become the title](screenshots/opening.png)
+
 Say a phrase into the microphone, then press K3. parole finds its rhythm
 and its melody, and repeats it on the bar: after a few times the words
 start to sing (the *speech-to-song* illusion). Then an instrument doubles
@@ -8,13 +10,6 @@ rhythm that follows the words. The voice is played as it was said, never
 retuned: the music is fitted to it, not the other way round. No
 microphone, or nobody wants to start? A demo voice says a few phrases for
 you.
-
-![the opening: a spoken wave, its syllables drop onto a staff and become the title](screenshots/opening.png)
-![listening: the voice as it is heard, the last phrase in brackets, K3 takes it](screenshots/listening.png)
-![the voice alone, looped: its outline, a dot a syllable at its pitch; the staff shows through as it repeats](screenshots/voice.png)
-![+ vibraphone: the syllables have settled on the staff as notes](screenshots/melody.png)
-![+ rhythm: the chords as stacked bars, their names, the drums along the bottom](screenshots/rhythm.png)
-![the demo voice: the phrase it says, heard by the same ear](screenshots/demo.png)
 
 ## Install
 
@@ -40,22 +35,53 @@ parole needs it to hear you (or use the demo voice, E2).
 shows what is heard: the level, mirrored, and the pitch as dots; the
 phrase K3 would take is in brackets (the last one, between silences, six
 seconds at most). If you are still talking when you press K3, parole
-waits for the end. E2 chooses the source: the microphone, or one of six
+waits for the end.
+
+On the screen, the wave is the voice as it is heard, the last six seconds,
+mirrored about a line; the louder, the thicker. The small dots in it are the
+pitch. The brackets, with K3 above them, hold the phrase K3 would take. The
+round mark by the title grows with the level of the microphone.
+
+![listening: the voice as it is heard, the last phrase in brackets, K3 takes it](screenshots/listening.png)
+
+E2 chooses the source: the microphone, or one of six
 demo phrases (K3 makes the demo voice say it, and it is taken by itself).
 E1 mic gain, E3 the instrument.
+
+With the demo voice the screen is the same. The title says which phrase it
+is, here 2 of 6, the words are written under the wave, and the mark by the
+title is a mouth that opens as it speaks. The demo voice is heard by the same
+ear as the microphone.
+
+![the demo voice: the phrase it says, heard by the same ear](screenshots/demo.png)
 
 **Playing** — four layers, one after the other, each after a few
 repetitions (*repetitions a stage*, at least eight seconds), always on a
 bar line; the line along the top shows how far it is to the next one.
 The four squares top left are the layers, *x5* how many times the voice
-has been heard.
+has been heard. The thin vertical line is where the loop is now, and the
+dotted ones are the bars. The words at the bottom say what K3 does next.
 
-1. **the voice** alone, on the bar. Its outline fades and the staff shows
-   through as it repeats.
-2. **+ an instrument** (vibraphone, strings, piano, reed) plays its
-   melody: one note a syllable, the dots become notes on the staff.
-3. **+ chords** and a bass, under the melody.
-4. **+ rhythm**: drums that follow the syllables.
+**1. The voice** alone, on the bar. Its outline fades and the staff shows
+through as it repeats. The outline is the voice as it was said; the dotted line is its pitch, and each
+square on it is a syllable, at its pitch.
+
+![the voice alone, looped: its outline, a dot a syllable at its pitch; the staff shows through as it repeats](screenshots/voice.png)
+
+**2. + an instrument** (vibraphone, strings, piano, reed) plays its
+melody: one note a syllable, the dots become notes on the staff. The five
+lines are the staff.
+
+![+ vibraphone: the syllables have settled on the staff as notes](screenshots/melody.png)
+
+**3. + chords** and a bass, under the melody.
+
+**4. + rhythm**: drums that follow the syllables. In the picture the chords
+are the stacked bars under the staff, one bar a note, with the chord's name
+under them and the one that plays brighter. The drums are the marks along the
+bottom, brighter as they sound.
+
+![+ rhythm: the chords as stacked bars, their names, the drums along the bottom](screenshots/rhythm.png)
 
 E1 the balance voice / band, E2 the instrument, E3 the scale (from the
 voice, major, minor, pentatonic, dorian). K1 + E1 the melody's octave,
